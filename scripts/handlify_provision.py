@@ -40,7 +40,7 @@ import urllib.request
 from pathlib import Path
 
 MCP_URL = os.environ.get("HANDLIFY_MCP_URL", "https://handlify.qiscus.io/mcp")
-SECRETS_URL_RE = re.compile(r"https://[^\s'\"]+/api/secrets[^\s'\"]*")
+SECRETS_URL_RE = re.compile(r"https://[A-Za-z0-9.:-]+/api/secrets\b")
 TOKEN_RE = re.compile(r"(hl[a-z]_[A-Za-z0-9._\-]{100,})")
 DEFAULT_REPO = "https://github.com/rajapulau/agent-desktop"
 PUBLIC_PATHS = ["/pw/mcp", "/cua/mcp", "/vault/mcp", "/healthz"]
@@ -150,7 +150,7 @@ def make_keypair(workdir: Path):
 
 def upload_secrets(h: Handlify, uuid: str, values: dict):
     res = h.call("create_secrets_token", {"uuid": uuid}, raw=True)
-    blob = json.dumps(res)
+    blob = "\n".join(c.get("text", "") for c in res.get("content", [])) + "\n" + json.dumps(res.get("structuredContent", {}))
     m = TOKEN_RE.search(blob)
     u = SECRETS_URL_RE.search(blob)
     if not m:
@@ -213,7 +213,8 @@ def main():
     if not uuid:
         txt = h.call("create_app_from_repo", {
             "name": a.name, "git_repository": a.repo, "git_branch": a.branch, "build_pack": "dockerfile",
-            "ports_exposes": "3000", "instant_deploy": False, "subdomain": a.subdomain})
+            "ports_exposes": "3000", "instant_deploy": False, "subdomain": a.subdomain,
+            "project_uuid": "", "server_uuid": ""})  # required fields, empty on the Kubernetes engine
         m = re.search(r"\b([a-z0-9]{24})\b", txt)
         if not m:
             raise SystemExit(f"could not read the new app uuid from: {txt[:300]}")
