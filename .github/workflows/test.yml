@@ -1,0 +1,15 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: node --test test/gateway.test.js
+      - run: pip install -r hermes/requirements.txt "mcp[cli]>=1.10,<2"
+      - run: python test/bridge_e2e.py
+      - run: python -m py_compile scripts/handlify_provision.py

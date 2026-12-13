@@ -14,9 +14,11 @@ Only `$PORT` (3000) is exposed; it is served by `gateway.js`:
 
 | Path | Target | Auth |
 |------|--------|------|
-| `/` | noVNC web UI (websockify on 127.0.0.1:6080) | proxy SSO (Handlify access) |
+| `/` | noVNC web UI (websockify on 127.0.0.1:6080) | proxy SSO (platform access control) |
 | `/pw/mcp` | Playwright MCP (127.0.0.1:8931) | `Authorization: Bearer $PW_MCP_TOKEN` |
 | `/cua/mcp` | cua-driver MCP (127.0.0.1:8932, via supergateway) | `Authorization: Bearer $CUA_MCP_TOKEN` |
+| `/vault/mcp` | built-in vault MCP (alias `/pw/mcp?server=vault`) | Bearer `PW_MCP_TOKEN` |
+| `/control/*` | Watching / Take control lock | proxy SSO |
 | `/healthz` | `ok` | none |
 
 - Tokens are compared in constant time; wrong/missing token -> 401. A token that is unset or shorter than 24 chars keeps that MCP stopped (route answers 503).
@@ -29,13 +31,67 @@ Only `$PORT` (3000) is exposed; it is served by `gateway.js`:
 
 - `gateway.js` strips hop-by-hop headers in both directions (`Connection` and every header it lists, `Keep-Alive`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Proxy-Connection`, `Proxy-Authorization`) and opens a fresh upstream socket per request. Forwarding an ingress `Connection: close` used to break the next request (alternating empty 400s).
 - MCP access log on stdout: time, route, method, client IP, status. No headers, tokens or bodies.
-- Tests: `node --test test/gateway.test.js` (401 without/with wrong token, 503 when unset, hop-by-hop stripping, 100 sequential + 20 parallel requests).
+- Gateway tests cover 401 without/with a wrong token, 503 when unset, hop-by-hop stripping, 100 sequential + 20 parallel requests.
 
-## Deployment notes: agent-desktop-data (Handlify, Solocraft / Tim Data)
+## Deploy one desktop per Hermes profile (Handlify template)
 
-- 1 replica (SRE, handlify-apps!6). SSO gate on every path except `/pw/mcp` and `/cua/mcp` for requests that carry `Authorization: Bearer` (Handlify `bearer-paths` tag); the app then checks the token.
-- **No PVC, on purpose (no extra cost):** the browser profile lives in the pod, so a Metabase login is lost whenever the pod is replaced. Someone re-logs in through noVNC with the Tim Data read-only Metabase account.
-- Whoever holds an MCP token acts as whatever account is logged in to the browser. Use only read-only accounts, keep tokens only in Solocraft's `.env`, and rotate them (new values on both sides via a machine handoff).
+One app per bot/profile: its own tokens, vault key, browser profile and access list. Never share a
+desktop or its tokens between profiles.
+
+### 1. Provision (on the bot host)
+
+```sh
+export HANDLIFY_API_KEY=...          # app owner's Handlify key
+python3 scripts/handlify_provision.py \
+  --name agent-desktop-<profile> \
+  --env-file ~/.hermes/profiles/<profile>/.env \
+  --access team --allow "alice@example.com, bob@example.com"   # or --access private (owner only)
+```
+
+The script creates the app from this repo (Dockerfile, port 3000) and applies the settings below.
+It generates `PW_MCP_TOKEN`, `CUA_MCP_TOKEN` and an RSA-3072 vault keypair **on the bot host**,
+writes the client side to the profile `.env` (mode 600), uploads the server side with a one-time
+`create_secrets_token`, and shreds the temp files. No value is printed or passed in argv.
+`--rotate` replaces tokens and keys on both sides. `--uuid` reconfigures an existing app.
+
+| Setting | Value | Why |
+|---------|-------|-----|
+| `set_autoscaling` | 1..1 | MCP sessions and the Take-control lock live in pod memory |
+| `set_storage` | 10 GiB on `/home/agent/profile`, uid 1000 | browser logins survive restarts (10 GiB is the platform minimum; `--disk-gi 0` = none) |
+| `set_resources` | 2 CPU / 2 GiB | Chromium |
+| `set_public_paths` | `/pw/mcp`, `/cua/mcp`, `/vault/mcp`, `/healthz` | MCP clients cannot do SSO; the gateway checks the Bearer token itself |
+| `set_access` | `private` / `team` / `company` | who may open the noVNC page. **Never `public`**: noVNC has no auth of its own |
+
+Bot `.env` after provisioning: `AGENT_DESKTOP_URL`, `AGENT_DESKTOP_{PW,CUA,VAULT}_MCP_URL`,
+`AGENT_DESKTOP_{PW,CUA}_MCP_TOKEN`, plus `agent_desktop_vault_pub.der` next to the `.env`.
+App secrets: `PW_MCP_TOKEN`, `CUA_MCP_TOKEN`, `VAULT_PRIVATE_KEY`, optional `START_URL`.
+
+### 2. Connect the Hermes profile
+
+- Copy `hermes/bridge.py` and `hermes/vault_seal.py` to the bot host, make a venv with
+  `pip install -r hermes/requirements.txt` (MCP Python SDK 1.x).
+- Add the `mcp_servers` block from `hermes/config.example.yaml` to the profile's `config.yaml`, then
+  `HERMES_HOME=~/.hermes/profiles/<profile> hermes mcp test agent_desktop_pw`.
+- Paste `hermes/SOUL.snippet.md` into the profile's SOUL.md and fill in the allowed sites/people.
+- Saved logins: the owner fills `VAULT_<ITEM>_ORIGIN`, `_USER`, `_PASSWORD` into the profile `.env`
+  through the credential form. The bridge seals them with the public key before first use
+  (or run `python3 vault_seal.py <env-file>`), so the bot host only keeps ciphertext.
+
+Why the bridge: a pod restart, redeploy or wake-from-sleep drops the MCP session. `bridge.py` rebuilds
+it and retries the call once; a plain `url:` entry (option B in the example) needs `/reload mcp`.
+It stops right away on 401/403 (wrong token or SSO gate) instead of retrying.
+
+### 3. Security notes
+
+- Whoever holds an MCP token acts as whatever account is logged in to the browser. Use service or
+  read-only accounts, keep tokens only in the bot `.env`, rotate with `--rotate`.
+- The browser session is shared by everyone who talks to the bot: scope the sites in the SOUL.
+- Anti-bot sites may detect CDP; let a human do login/2FA through Take control, prefer official APIs.
+
+### Tests
+
+`node --test test/gateway.test.js` (gateway) and `python3 test/bridge_e2e.py` (bridge -> gateway ->
+fake MCP: tools, reconnect after restart, sealed vault fill, 401 on a wrong token). CI runs both.
 
 ## Watching / Take control (token mode)
 
@@ -45,7 +101,7 @@ Only `$PORT` (3000) is exposed; it is served by `gateway.js`:
 
 ## Vault (token mode)
 
-- Logins come from env/secrets, one item per prefix: `VAULT_<ITEM>_USER`, `VAULT_<ITEM>_PASSWORD`, `VAULT_<ITEM>_ORIGIN` (https origin, required; items without it are ignored). On Handlify set them as app secrets.
+- Two sources of logins: the bot's own sealed items (recommended, via `hermes/bridge.py vault`), or app secrets `VAULT_<ITEM>_USER`, `VAULT_<ITEM>_PASSWORD`, `VAULT_<ITEM>_ORIGIN` (https origin, required; items without it are ignored).
 - `/vault/mcp`, also reachable as `/pw/mcp?server=vault` for ingresses that only bypass SSO on exact MCP paths (Bearer `PW_MCP_TOKEN`), is a small MCP server with `vault_list` (names, origin, which fields exist; never values) and `vault_fill(item, field, selector?)`. Fill types via CDP into a tab whose **current origin equals the item origin**, refuses passwords into non-password inputs and refuses while a human holds control.
 - Every MCP response leaving the gateway is scrubbed: vault values (raw and JSON-escaped) are replaced with `[vault:item.field]`, so snapshots/evaluate output never show them to the agent. Logs record item/field/origin only.
 - 2FA/captcha stay manual through Take control.

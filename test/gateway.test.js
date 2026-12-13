@@ -77,7 +77,7 @@ test('control lock + vault', async (t) => {
   const gw = spawn(process.execPath, [path.join(__dirname, '..', 'gateway.js')], {
     env: { ...process.env, PORT: String(gwPort), PLAYWRIGHT_MCP_PORT: String(upPort), CUA_MCP_PORT: String(upPort), PW_MCP_TOKEN: TOKEN, CUA_MCP_TOKEN: TOKEN,
       VNC_WEB_PORT: String(upPort), CDP_PORT: '1', CONTROL_IDLE_SEC: '2',
-      VAULT_METABASE_USER: 'u@example.com', VAULT_METABASE_PASSWORD: 'SECRETVALUE', VAULT_METABASE_ORIGIN: 'https://metabase-internal.qiscus.com/',
+      VAULT_EXAMPLE_USER: 'u@example.com', VAULT_EXAMPLE_PASSWORD: 'SECRETVALUE', VAULT_EXAMPLE_ORIGIN: 'https://login.example.com/',
       VAULT_BAD_USER: 'x', VAULT_BAD_ORIGIN: 'http://insecure.example' },
     stdio: 'ignore',
   });
@@ -95,8 +95,8 @@ test('control lock + vault', async (t) => {
     assert.strictEqual((await ctl('take', {})).status, 403);
   });
   await t.test('human take blocks tools/call on pw and cua, not other methods', async () => {
-    const st = JSON.parse((await ctl('take', { 'x-agent-desktop': '1', 'x-auth-request-email': 'ganjar@qiscus.com' })).body);
-    assert.strictEqual(st.holder, 'human'); assert.strictEqual(st.by, 'ganjar@qiscus.com');
+    const st = JSON.parse((await ctl('take', { 'x-agent-desktop': '1', 'x-auth-request-email': 'human@example.com' })).body);
+    assert.strictEqual(st.holder, 'human'); assert.strictEqual(st.by, 'human@example.com');
     const n = calls.length;
     for (const p of ['/pw/mcp', '/cua/mcp']) {
       const r = JSON.parse((await req(gwPort, { method: 'POST', path: p, headers: auth }, call)).body);
@@ -126,8 +126,8 @@ test('control lock + vault', async (t) => {
     const raw = (await req(gwPort, { method: 'POST', path: '/vault/mcp', headers: auth }, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'vault_list', arguments: {} } }))).body;
     assert.ok(!raw.includes('SECRETVALUE') && !raw.includes('u@example.com'), 'vault_list leaked a value');
     const items = JSON.parse(JSON.parse(raw).result.content[0].text).items;
-    assert.deepStrictEqual(items, [{ item: 'metabase', origin: 'https://metabase-internal.qiscus.com', user: true, password: true }]);
-    const f = JSON.parse((await req(gwPort, { method: 'POST', path: '/vault/mcp', headers: auth }, JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'vault_fill', arguments: { item: 'metabase', field: 'password' } } }))).body);
+    assert.deepStrictEqual(items, [{ item: 'example', origin: 'https://login.example.com', user: true, password: true }]);
+    const f = JSON.parse((await req(gwPort, { method: 'POST', path: '/vault/mcp', headers: auth }, JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'vault_fill', arguments: { item: 'example', field: 'password' } } }))).body);
     assert.strictEqual(f.result.isError, true); assert.ok(!JSON.stringify(f).includes('SECRETVALUE'));
   });
 });
@@ -166,7 +166,7 @@ test('vault_fill_value: client-held secret gets redacted from later responses', 
   assert.ok(before.body.includes(SECRET));
   const bad = JSON.parse((await req(gwPort, { method: 'POST', path: '/pw/mcp?server=vault', headers: auth }, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vault_fill_value', arguments: { item: 'sa', field: 'password', origin: 'http://x.example', value: SECRET } } }))).body);
   assert.strictEqual(bad.result.isError, true);
-  const f = (await req(gwPort, { method: 'POST', path: '/pw/mcp?server=vault', headers: auth }, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'vault_fill_value', arguments: { item: 'sa', field: 'password', origin: 'https://superadmin.qiscus.com/superadmin', value: SECRET } } }))).body;
+  const f = (await req(gwPort, { method: 'POST', path: '/pw/mcp?server=vault', headers: auth }, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'vault_fill_value', arguments: { item: 'sa', field: 'password', origin: 'https://admin.example.com/login', value: SECRET } } }))).body;
   assert.ok(!f.includes(SECRET));
   const after = await req(gwPort, { method: 'POST', path: '/pw/mcp', headers: auth }, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}');
   assert.ok(!after.body.includes(SECRET), after.body); assert.match(after.body, /\[vault:sa\.password\]/);

@@ -1,0 +1,33 @@
+# Add under `mcp_servers:` in the profile's config.yaml (~/.hermes/profiles/<profile>/config.yaml).
+# Values come from the profile .env written by scripts/handlify_provision.py:
+#   AGENT_DESKTOP_URL, AGENT_DESKTOP_{PW,CUA,VAULT}_MCP_URL, AGENT_DESKTOP_{PW,CUA}_MCP_TOKEN
+# and the vault public key agent_desktop_vault_pub.der next to that .env.
+
+# Option A (recommended): stdio bridge. Rebuilds the MCP session after a pod restart / wake-up
+# and serves this bot's sealed logins (VAULT_<ITEM>_USER/PASSWORD/ORIGIN in .env).
+# Install once:  python3 -m venv ~/mcp/agent-desktop/.venv && ~/mcp/agent-desktop/.venv/bin/pip install -r hermes/requirements.txt
+#                cp hermes/bridge.py hermes/vault_seal.py ~/mcp/agent-desktop/
+mcp_servers:
+  agent_desktop_pw:
+    command: ${HOME}/mcp/agent-desktop/.venv/bin/python
+    args: [ "${HOME}/mcp/agent-desktop/bridge.py", "pw", "${HOME}/.hermes/profiles/<profile>/.env" ]
+    connect_timeout: 90
+  agent_desktop_cua:            # optional fallback (OS-level mouse/keyboard + screenshots)
+    command: ${HOME}/mcp/agent-desktop/.venv/bin/python
+    args: [ "${HOME}/mcp/agent-desktop/bridge.py", "cua", "${HOME}/.hermes/profiles/<profile>/.env" ]
+    connect_timeout: 90
+  agent_desktop_vault:          # optional: saved logins, values never shown to the model
+    command: ${HOME}/mcp/agent-desktop/.venv/bin/python
+    args: [ "${HOME}/mcp/agent-desktop/bridge.py", "vault", "${HOME}/.hermes/profiles/<profile>/.env" ]
+    connect_timeout: 90
+
+# Option B: direct HTTP, no bridge (simplest). After a pod restart the session is gone until the
+# server is reconnected (`/reload mcp` or a gateway restart); no bot-side vault.
+#  agent_desktop_pw:
+#    url: ${AGENT_DESKTOP_PW_MCP_URL}
+#    headers:
+#      Authorization: "Bearer ${AGENT_DESKTOP_PW_MCP_TOKEN}"
+#  agent_desktop_cua:
+#    url: ${AGENT_DESKTOP_CUA_MCP_URL}
+#    headers:
+#      Authorization: "Bearer ${AGENT_DESKTOP_CUA_MCP_TOKEN}"

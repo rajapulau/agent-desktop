@@ -117,7 +117,7 @@ const server = http.createServer((req, res) => {
     }
     const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     // /pw/mcp?server=vault reaches the vault MCP with the Playwright token. Ingresses that only
-    // let exact MCP paths bypass SSO (Handlify bearer-paths) need no extra path for it.
+    // bypass SSO on exact paths need no extra path for it.
     if (r.prefix === '/pw/mcp' && new URLSearchParams(qs.slice(1)).get('server') === 'vault') r.prefix = '/vault/mcp';
     // Access log (no headers/tokens/bodies): time, route, method, client ip, final status
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();

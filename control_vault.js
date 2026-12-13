@@ -196,7 +196,7 @@ async function vaultCall(name, args) {
     return { content: [{ type: 'text', text: JSON.stringify({ items }) }] };
   }
   if (name === 'vault_fill_value') {
-    // The client keeps the secret (e.g. Solocraft's .env) and sends it only for this fill.
+    // The client keeps the secret (e.g. the bot's own .env) and sends it only for this fill.
     // With VAULT_PRIVATE_KEY set, only sealed values are accepted: value_enc = "enc:v1:" + base64(RSA-OAEP-SHA256(
     // JSON {o: origin, f: field, v: value})). Origin and field come from inside the seal, so a stolen
     // ciphertext cannot be typed into another site or field.

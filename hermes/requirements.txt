@@ -1,0 +1,3 @@
+# bridge.py uses the MCP Python SDK 1.x API (2.x renamed the client/server APIs)
+mcp>=1.10,<2
+httpx>=0.27

@@ -60,8 +60,11 @@ WORKDIR /home/agent
 RUN cua-driver telemetry disable || true
 
 VOLUME /home/agent/profile
-# token mode publishes only 3000; legacy mode (no tokens) also uses 8931/8932
-EXPOSE 3000 8931 8932
+# Token mode publishes only 3000. Legacy mode (no tokens) also listens on 8931/8932; publish those
+# yourself (-p) and only behind an auth proxy.
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT}/healthz" >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/start.sh"]
